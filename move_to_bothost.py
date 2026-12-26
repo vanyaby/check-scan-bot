@@ -2,15 +2,11 @@
 import os
 from pathlib import Path
 import subprocess
-import tempfile
 import time
-
-from migration import ARCHIVE, export
 
 LABEL = "local.receipt-balance-bot"
 DOMAIN = f"gui/{os.getuid()}"
 SERVICE = f"{DOMAIN}/{LABEL}"
-BASE = Path.home() / "Library/Application Support/ReceiptBalanceBot"
 PLIST = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
 
 
@@ -21,24 +17,15 @@ def launch(*args):
 def main():
     os.umask(0o077)
     print("Check Scan  ·  Перенос в BotHost\n")
-    print("Продолжай, когда в логах сервера появится «Жду check-scan.zip».")
-    print("Служба на Mac остановится, автозапуск отключится. Закрой старое меню Check Scan.")
-    print("Не отправляй чеки до сообщения «Приём обновлений активен» на сервере.")
-    if input("\nДля переноса напиши ДА и нажми Enter  ").strip().lower() != "да":
+    print("Заверши расчёты и закрой окно меню Check Scan перед запуском сервера.")
+    print("Бот на Mac остановится, автозапуск отключится. Местные данные останутся на Mac.")
+    if input("\nДля остановки бота на Mac напиши ДА и нажми Enter  ").strip().lower() != "да":
         return
-    bot_id = (BASE / "token").read_text().strip().split(":", 1)[0]
-    source = BASE / ".runtime"
-    # Check permissions, schema and disk space before switching off the Mac.
-    out = Path.home() / "Downloads" / "Check Scan - BotHost"
-    out.mkdir(exist_ok=True, mode=0o700)
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
-        export(source, Path(tmp) / ARCHIVE, bot_id)
-    if not launch("print", SERVICE):
-        raise SystemExit("Локальная служба уже остановлена. Проверь предыдущий архив.")
+    was_loaded = launch("print", SERVICE)
     if not launch("disable", SERVICE):
         raise SystemExit("Не удалось отключить автозапуск. Перенос прерван.")
     try:
-        if not launch("bootout", SERVICE):
+        if was_loaded and not launch("bootout", SERVICE) and launch("print", SERVICE):
             raise RuntimeError("Не удалось остановить службу")
         for _ in range(40):
             if not launch("print", SERVICE):
@@ -46,16 +33,15 @@ def main():
             time.sleep(.25)
         else:
             raise RuntimeError("Служба всё ещё запущена")
-        count = export(source, out / ARCHIVE, bot_id)
     except BaseException:
         launch("enable", SERVICE)
-        if not launch("print", SERVICE):
+        if was_loaded and not launch("print", SERVICE):
             launch("bootstrap", DOMAIN, str(PLIST))
         raise
-    print(f"Mac остановлен. Сохранено аккаунтов — {count}.")
-    print(f"Загрузи {out / ARCHIVE} в data через файловый менеджер BotHost.")
-    print("Не распаковывай архив и не публикуй его. Он содержит историю и балансы.")
-    subprocess.run(["open", "-R", out / ARCHIVE])
+    print("Бот на Mac остановлен. Теперь запусти Check Scan в BotHost.")
+    print("Git URL  https://github.com/vanyaby/check-scan-bot.git")
+    print("Выбери Dockerfile и ветку main. Вставь токен в Bot Token.")
+    print("Открой ссылку привязки из логов сервера и напиши актуальный баланс в рабочий чат.")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,6 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
-import time
 import zipfile
 
 ARCHIVE = "check-scan.zip"
@@ -22,13 +21,16 @@ def members(root):
     return {PRIMARY: None, **{f"account-{uid}.sqlite3": uid for uid in ids}}
 
 
-def verify(root):
+def verify(root, *, allow_pairing=False):
     records = members(root)
     for name, owner in records.items():
         with closing(readonly(root / name)) as db:
             if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise ValueError("Повреждена база данных")
             actual = db.execute("SELECT owner FROM account WHERE singleton=1").fetchone()
+            if (allow_pairing and name == PRIMARY and actual == (None,) and len(records) == 1
+                    and db.execute("SELECT pair FROM account WHERE singleton=1").fetchone()[0]):
+                continue
             if not actual or not actual[0] or (owner and actual[0] != owner):
                 raise ValueError("Ошибка проверки владельца")
     return len(records)
@@ -82,16 +84,23 @@ def restore(root, bot_id):
     return target
 
 
-def wait_for_data(root, bot_id):
+def prepare_data(root, bot_id):
+    """Start empty on first deploy. Ignore archives, never replace an existing ledger."""
     root.mkdir(parents=True, exist_ok=True)
-    archive = root / ARCHIVE
-    if not (root / "accounts").exists():
-        print(f"Жду {ARCHIVE} в {root}. До переноса приём сообщений выключен.", flush=True)
-        while True:
-            if archive.is_file():
-                try:
-                    return restore(root, bot_id)
-                except (zipfile.BadZipFile, sqlite3.Error, OSError, ValueError, RuntimeError) as error:
-                    print(f"Архив не принят ({type(error).__name__}). Проверь загрузку и токен.", flush=True)
-            time.sleep(5)
-    return restore(root, bot_id)
+    target = root / "accounts"
+    if target.exists():
+        if (target / "bot_id").read_text() != bot_id:
+            raise ValueError("Данные принадлежат другому боту")
+        verify(target, allow_pairing=True)
+        return target
+
+    # Initialize the schema and pairing code before making the directory visible.
+    from bot import Accounts, Bot
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        stage = Path(tmp) / "accounts"
+        stage.mkdir(mode=0o700)
+        (stage / "bot_id").write_text(bot_id)
+        with closing(sqlite3.connect(stage / PRIMARY)) as db:
+            Accounts(Bot(db, None), stage)
+        stage.rename(target)
+    return target

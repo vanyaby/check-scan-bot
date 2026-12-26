@@ -171,6 +171,7 @@ class Bot:
         self.db = db
         self.api = api
         self.copy_balance = copy_balance
+        self.create_invite = None
         self.started_at = started_at
         self.verified_connection = None
         self.connection_expiry = 0.0
@@ -359,6 +360,15 @@ class Bot:
             return
         parts = text.split(maxsplit=1)
         if not parts:
+            return
+        if text == "/invite":
+            if self.create_invite is None:
+                self.say("Приглашения доступны только основному владельцу.")
+            else:
+                username = self.api.call("getMe")["username"]
+                link = f"https://t.me/{username}?start={self.create_invite()}"
+                self.say("Открой ссылку со второго аккаунта и нажми «Старт». "
+                         "Ссылка одноразовая, действует 24 часа.\n\n" + link)
             return
         if parts[0] != "/fix" and self.menu.handle(text):
             self.db.execute("UPDATE controls SET announced=1")
@@ -595,6 +605,12 @@ class Bot:
         a = self.account()
         if query["from"]["id"] != a["owner"]:
             return
+        # Old Telegram cards can have the same batch IDs after a clean deploy.
+        message = query.get("message", {})
+        if message.get("message_id") and (message.get("chat", {}).get("id") != a["owner"]
+                or not self.db.execute("SELECT 1 FROM batches WHERE card_mid=?",
+                                       (message["message_id"],)).fetchone()):
+            return "Это старый расчёт. Открой актуальную карточку.", None, None
         correction = re.fullmatch(r"(editamount|editreceipt|editcancel):([0-9]{1,18})", query.get("data", ""))
         if correction:
             answer = self.correction_action(correction[1], int(correction[2]), query)
@@ -762,6 +778,7 @@ class Accounts:
     """One Telegram update stream, a private ledger and keyboard for each owner."""
     def __init__(self, primary, root):
         self.primary = primary
+        primary.create_invite = self.invite
         self.root = root
         self.extra = {}
         primary.db.executescript("""
@@ -849,13 +866,13 @@ def main():
     token_file = os.environ.get("BOT_TOKEN_FILE")
     token = (Path(token_file).read_text() if token_file else os.environ.get("BOT_TOKEN", "")).strip()
     if SERVER:
-        from migration import wait_for_data
+        from migration import prepare_data
         if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
             raise SystemExit("Задай токен Telegram в поле Bot Token (BOT_TOKEN).")
         subprocess.run([sys.executable, ROOT / "server_ocr.py", "--check"], check=True, timeout=30)
         api = Telegram(token)
         me = api.call("getMe")
-        root = wait_for_data(RUNTIME, str(me["id"]))
+        root = prepare_data(RUNTIME, str(me["id"]))
     else:
         root = RUNTIME
         root.mkdir(exist_ok=True)
@@ -870,8 +887,13 @@ def main():
               started_at=int(time.time()))
     accounts = Accounts(bot, root)
     if not bot.account()["owner"]:
-        print(f"Отправь в личку @{me['username']} команду /start {bot.pair}", flush=True)
-    print("Бот запущен. Для остановки нажми Ctrl+C.", flush=True)
+        if SERVER:
+            print("Привязка владельца. Открой ссылку со своего аккаунта и нажми «Старт». "
+                  "Никому не передавай ссылку.", flush=True)
+            print(f"https://t.me/{me['username']}?start={bot.pair}", flush=True)
+        else:
+            print(f"Отправь в личку @{me['username']} команду /start {bot.pair}", flush=True)
+    print("Бот запущен.", flush=True)
     polling_started = False
     while True:
         try:

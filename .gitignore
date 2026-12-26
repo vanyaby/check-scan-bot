@@ -1,0 +1,16 @@
+# Allow only source files and deployment configuration into this repository.
+/*
+!/.gitignore
+!/.dockerignore
+!/Dockerfile
+!/requirements.txt
+!/README.md
+!/bot.py
+!/bot_menu.py
+!/receipt_fields.py
+!/receipt_ocr.swift
+!/server_ocr.py
+!/server_fields.py
+!/migration.py
+!/move_to_bothost.py
+!/test_bothost.py

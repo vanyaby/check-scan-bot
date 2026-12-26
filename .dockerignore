@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!requirements.txt
+!bot.py
+!bot_menu.py
+!receipt_fields.py
+!server_ocr.py
+!server_fields.py
+!migration.py
+!test_bothost.py

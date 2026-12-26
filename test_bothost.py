@@ -1,4 +1,7 @@
 import os
+import subprocess
+import sys
+from importlib.util import find_spec
 import io
 from contextlib import redirect_stdout, closing
 from pathlib import Path
@@ -14,6 +17,18 @@ from server_fields import server_receipt
 
 
 class ServerReceiptTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("tesserocr"), "Local Mac uses Vision")
+    def test_bundled_models_without_system_tessdata(self):
+        worker = Path(__file__).resolve().with_name("server_ocr.py")
+        with tempfile.TemporaryDirectory() as temp:
+            result = subprocess.run(
+                [sys.executable, worker, "--check"], cwd=temp,
+                env={**os.environ, "TESSDATA_PREFIX": str(Path(temp) / "missing")},
+                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OCR готов (rus+eng)", result.stdout)
+        self.assertIn(str(worker.parent / "tessdata"), result.stdout)
+
     def test_fee_and_total(self):
         lines = ["Итого 110 ₽", "Сумма 100 ₽", "Комиссия 10 ₽"]
         self.assertEqual(server_receipt(lines, self.fail).amount, 10000)

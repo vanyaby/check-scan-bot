@@ -869,7 +869,10 @@ def main():
         from migration import prepare_data
         if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
             raise SystemExit("Задай токен Telegram в поле Bot Token (BOT_TOKEN).")
-        subprocess.run([sys.executable, ROOT / "server_ocr.py", "--check"], check=True, timeout=30)
+        try:
+            subprocess.run([sys.executable, ROOT / "server_ocr.py", "--check"], check=True, timeout=30)
+        except subprocess.CalledProcessError:
+            raise SystemExit("Проверка OCR не пройдена. Подробности выше.") from None
         api = Telegram(token)
         me = api.call("getMe")
         root = prepare_data(RUNTIME, str(me["id"]))

@@ -8,3 +8,8 @@
 !server_fields.py
 !migration.py
 !test_bothost.py
+!tessdata/
+!tessdata/LICENSE
+!tessdata/NOTICE
+!tessdata/rus.traineddata
+!tessdata/eng.traineddata

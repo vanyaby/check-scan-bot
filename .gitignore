@@ -14,3 +14,9 @@
 !/migration.py
 !/move_to_bothost.py
 !/test_bothost.py
+!/tessdata/
+/tessdata/*
+!/tessdata/LICENSE
+!/tessdata/NOTICE
+!/tessdata/rus.traineddata
+!/tessdata/eng.traineddata

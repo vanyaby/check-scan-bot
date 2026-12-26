@@ -1,18 +1,29 @@
 """Offline OCR worker. Input is a single Telegram image, output matches Vision boxes."""
 import io
 import json
-import os
+from pathlib import Path
 import sys
 
 from PIL import Image, ImageOps
 from tesserocr import PSM, PyTessBaseAPI
 
-MODELS = os.environ.get("TESSDATA_PREFIX", "/usr/share/tesseract-ocr/5/tessdata")
+# BotHost also runs the checkout directly in a Python image without apt packages.
+MODELS = Path(__file__).resolve().parent / "tessdata"
+LANGUAGES = ("rus", "eng")
 Image.MAX_IMAGE_PIXELS = 16_000_000
 
 
 def engine():
-    return PyTessBaseAPI(path=MODELS, lang="rus+eng", psm=PSM.SINGLE_BLOCK)
+    for lang in LANGUAGES:
+        model = MODELS / f"{lang}.traineddata"
+        if not model.is_file():
+            raise RuntimeError(f"Нет файла {model}. Обнови проект из Git с папкой tessdata.")
+    api = PyTessBaseAPI(path=str(MODELS), lang="+".join(LANGUAGES), psm=PSM.SINGLE_BLOCK)
+    # Tesseract can silently start with only one language if a model is damaged.
+    if not set(LANGUAGES).issubset(api.GetLoadedLanguages()):
+        api.End()
+        raise RuntimeError(f"Не все языковые модели загрузились из {MODELS}.")
+    return api
 
 
 def boxes(tsv, width, height):
@@ -58,7 +69,10 @@ def recognize(data, mode=""):
 
 if __name__ == "__main__":
     if "--check" in sys.argv:
-        with engine():
-            print("OCR готов (rus+eng).")
+        try:
+            with engine():
+                print(f"OCR готов (rus+eng). Модели загружены из {MODELS}.")
+        except RuntimeError as error:
+            raise SystemExit(f"Ошибка запуска OCR. {error}") from None
     else:
         json.dump(recognize(sys.stdin.buffer.read(), *sys.argv[1:]), sys.stdout)

@@ -33,6 +33,78 @@ class ServerReceiptTests(unittest.TestCase):
         lines = ["Итого 110 ₽", "Сумма 100 ₽", "Комиссия 10 ₽"]
         self.assertEqual(server_receipt(lines, self.fail).amount, 10000)
 
+    def test_yandex_ruble_glyph_requires_corresponding_digits(self):
+        def receipt(value, fee="—"):
+            return ["Тип операции Исходящий перевод СБП", "Банк отправителя Яндекс Банк",
+                    "Сумма операции " + value, "Комиссия " + fee, "Код авторизации TEST"]
+        for damaged in ("15700,02", "15700002", "15,700,008"):
+            self.assertEqual(server_receipt(receipt(damaged), lambda _: receipt("15 700,00 2", "=")).amount,
+                             1570000)
+        self.assertIsNone(server_receipt(receipt("15700,02"), lambda _: receipt("16 700,00 ₽")).amount)
+        self.assertEqual(server_receipt(receipt("15 700,02 ₽"), self.fail).amount, 1570002)
+        self.assertIsNone(server_receipt(receipt("15700,02"), lambda _: receipt("15700,02")).amount)
+
+    def test_payment_order_needs_corresponding_words(self):
+        order = ["Платёжное поручение № 12", "Сумма Двенадцать тысяч пять рублей 50 копеек"]
+        self.assertEqual(server_receipt(order + ["Сумма 12 005-50"], self.fail).amount, 1200550)
+        for lines in (order + ["Сумма 12 009-50"], order + ["Сумма 12005-00"],
+                      order, ["Сумма 12005-50"]):
+            self.assertIsNone(server_receipt(lines, lambda _: []).amount)
+
+    def test_payment_order_table_borders_and_lookalikes(self):
+        order = ["Платежное поручение № 12", "Сумма | Cro две тысячи рублей 00 копеек"]
+        self.assertEqual(server_receipt(order + ["Сумма 102000-00"], self.fail).amount, 10200000)
+        self.assertIsNone(server_receipt(order + ["Сумма 112000-00"], lambda _: []).amount)
+
+    def test_detail_fallback_does_not_discard_evidence(self):
+        first = ["Итого 110 ₽", "Сумма 100 2", "Комиссия 10 ₽"]
+        zoom = ["Итого 110 2", "Сумма 100 ₽", "Комиссия 10 ₽"]
+        def read(detail):
+            return server_receipt(first, {"--detail": detail, "--zoom": zoom}.__getitem__)
+        self.assertEqual(read(first).amount, 10000)
+        self.assertIsNone(read(["Итого 110 ₽", "Сумма 99 ₽", "Комиссия ?"]).amount)
+        self.assertIsNone(read(first + ["Сумма перевода ?"]).amount)
+        self.assertTrue(read(first + ["Статус Отклонено"]).blocked)
+
+    def test_wallet_zeros_only_in_the_title(self):
+        lines = ["кошелёк", "18 ОООР", "12.07.2026 10:00:00", "Вид операции Перевод по СБП",
+                 "Статус операции Выполнено", "Получатель", "Квитанция № 12345678"]
+        self.assertEqual(server_receipt(lines, self.fail).amount, 1800000)
+        self.assertIsNone(server_receipt(lines + ["Комиссия 12 ₽"], lambda _: []).amount)
+        self.assertIsNone(server_receipt(["Сумма 18 ОООР"], lambda _: []).amount)
+
+    def test_two_fields_read_independently(self):
+        first = ["Сумма итого 1500 Р", "Вид операции Перевод по СБП", "Сумма операции 15002"]
+        retry = ["Сумма итого 15002", first[1], "Сумма операции 1500 Р"]
+        self.assertEqual(server_receipt(first, lambda _: retry).amount, 150000)
+        self.assertIsNone(server_receipt(first, lambda _: [*retry[:2], "Сумма операции 1600 Р"]).amount)
+        self.assertIsNone(server_receipt(first, lambda _: ["Сумма итого 1550 Р", *retry[1:]]).amount)
+
+    def test_missing_table_and_status(self):
+        lines = ["СПРАВКА", "по операции", "Операция совершена"]
+        table = ["Сумма операции в валюте счета 12,300.55 RUB", "Сумма комиссии в валюте счета 80.00 RUB"]
+        self.assertEqual(server_receipt(lines, lambda _: table).amount, 1230055)
+        self.assertTrue(server_receipt(lines, lambda _: table + ["Статус В обработке"]).blocked)
+
+    def test_fee_glyph_above_stamp(self):
+        lines = ["Сумма операции 12000.00 Р", "Комиссия 0.002", "Печать банка"]
+        def retry(mode):
+            self.assertEqual(mode, "--detail")
+            return [lines[0], "Комиссия 0.00 ₽", lines[2]]
+        self.assertEqual(server_receipt(lines, retry).amount, 1200000)
+
+    def test_yoomoney_header_can_have_a_separate_fee(self):
+        lines = ["Номер кошелька", "4100000000000000", "Перевод на счет 4100000000000001",
+                 "Комиссия: 10 Р", "Детали платежа"]
+        second = lines[:3] + ["12000 Р"] + lines[3:] + ["«Ю Ман и»"]
+        self.assertEqual(server_receipt(lines, lambda _: second).amount, 1200000)
+        self.assertIsNone(server_receipt(lines, lambda _: second[:-1]).amount)
+
+    def test_joined_total_is_still_checked(self):
+        fields = ["Сумма:", "12 000,00 руб.", "Сумма комиссии:", "50,00 руб.", "Сумма сучётом комиссии:"]
+        self.assertEqual(server_receipt(fields + ["12 050,00 руб."], self.fail).amount, 1200000)
+        self.assertIsNone(server_receipt(fields + ["12 000,00 руб."], lambda _: []).amount)
+
     def test_lost_ruble_is_not_a_two(self):
         for text in ["50002", "100000002"]:
             with self.subTest(text=text):

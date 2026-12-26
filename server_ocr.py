@@ -56,12 +56,14 @@ def recognize(data, mode=""):
         source.draft("L", (1500, 1500))
         page = ImageOps.exif_transpose(source.convert("L"))
     page.thumbnail((2400, 2400))
-    if mode:
-        page = ImageOps.autocontrast(page)
-        scale = min(2, 2600 / max(page.size))
+    if mode and mode != "--table":
+        if mode != "--detail":
+            page = ImageOps.autocontrast(page)
+        limit = 3000 if mode == "--detail" else 2600
+        scale = min(2, limit / max(page.size))
         page = page.resize(tuple(round(d * scale) for d in page.size), Image.Resampling.LANCZOS)
     with engine() as api:
-        if mode == "--sparse":
+        if mode in ("--sparse", "--table"):
             api.SetPageSegMode(PSM.SPARSE_TEXT)
         api.SetImage(page)
         return boxes(api.GetTSVText(0), *page.size)
